@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>CyberGuard Risk Engine v2</title>
+<link rel="stylesheet" href="css/dashboard.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+</head>
+<body>
+
+<!-- TOP BAR -->
+<header class="topbar">
+  <div class="badge-box">
+    <span class="badge-label">THREATS</span>
+    <span class="badge-num" id="threat-count">--</span>
+  </div>
+  <div class="safety-center">
+    <div class="title-text">CYBERGUARD RISK ENGINE v2</div>
+    <div class="safety-ring-wrap">
+      <canvas id="safety-donut" width="80" height="80"></canvas>
+      <div class="safety-overlay">
+        <span class="safety-pct" id="safety-pct">--</span>
+        <span class="safety-unit">% SECURE</span>
+      </div>
+    </div>
+  </div>
+  <div class="badge-box">
+    <span class="badge-label">CONTROLS</span>
+    <span class="badge-num" id="control-count">--</span>
+  </div>
+</header>
+
+<main class="grid">
+
+  <!-- PANEL 1: THREAT ANALYSIS -->
+  <section class="panel">
+    <div class="panel-header">
+      <span class="panel-title">THREAT ANALYSIS</span>
+      <span class="panel-dot"></span>
+    </div>
+    <div class="panel-body">
+      <div class="split">
+        <div class="col">
+
+          <label class="field-label">SEARCH & SELECT THREAT</label>
+
+          <!-- search row with analyse button -->
+          <div class="search-analyse-row">
+            <input id="t-search" class="cyber-input" placeholder="Type threat name or ID..."/>
+            <button class="analyse-btn" onclick="analyseCurrentThreat()">ANALYSE</button>
+          </div>
+
+          <!-- dropdown shows filtered results -->
+          <select id="t-select" class="cyber-select" size="4"></select>
+          <div style="font-size:9px;color:var(--text-dim);margin-top:2px">
+            ↑ Search above · select from list · click ANALYSE
+          </div>
+
+          <div class="meta-box" id="t-meta" style="display:none">
+            <div class="meta-row">
+              <span class="meta-key">RISK WEIGHT</span>
+              <span class="meta-val" id="t-weight">--</span>
+              <span class="level-badge" id="t-level">--</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">PROBABILITY</span>
+              <div class="stars" id="t-prob-stars"></div>
+              <span class="star-num" id="t-prob-num">(--/5)</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">IMPACT</span>
+              <div class="stars" id="t-impact-stars"></div>
+              <span class="star-num" id="t-impact-num">(--/5)</span>
+            </div>
+            <div class="impact-sentence" id="t-impact-text">--</div>
+          </div>
+
+          <div class="section-label">TOP 5 CONTROLS (PRIORITY ORDER)</div>
+          <div id="t-controls-list" class="ranked-list"></div>
+        </div>
+        <div class="col">
+          <div class="chart-label">CONTROL EFFECTIVENESS VS THREAT</div>
+          <canvas id="t-bar-chart" height="160"></canvas>
+          <div class="gauge-wrap">
+            <canvas id="t-gauge" width="130" height="75"></canvas>
+            <div class="gauge-label">RESIDUAL RISK</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PANEL 2: CONTROL ANALYSIS -->
+  <section class="panel">
+    <div class="panel-header">
+      <span class="panel-title">CONTROL ANALYSIS</span>
+      <span class="panel-dot"></span>
+    </div>
+    <div class="panel-body">
+      <div class="split">
+        <div class="col">
+
+          <label class="field-label">SEARCH & SELECT CONTROL</label>
+
+          <!-- search row with analyse button -->
+          <div class="search-analyse-row">
+            <input id="c-search" class="cyber-input" placeholder="Type control name or ID..."/>
+            <button class="analyse-btn" onclick="analyseCurrentControl()">ANALYSE</button>
+          </div>
+
+          <!-- dropdown shows filtered results -->
+          <select id="c-select" class="cyber-select" size="4"></select>
+          <div style="font-size:9px;color:var(--text-dim);margin-top:2px">
+            ↑ Search above · select from list · click ANALYSE
+          </div>
+
+          <div class="meta-box" id="c-meta" style="display:none">
+            <div class="meta-row">
+              <span class="meta-key">EFFECTIVENESS</span>
+              <span class="meta-val" id="c-eff">--</span>
+              <span class="meta-key">/ 100</span>
+            </div>
+            <div class="meta-row">
+              <span class="meta-key">RATING (1-5)</span>
+              <div class="stars" id="c-eff-stars"></div>
+              <span class="star-num" id="c-eff-num">(--/5)</span>
+            </div>
+          </div>
+
+          <div class="section-label">TOP 5 THREATS COVERED</div>
+          <div id="c-threats-list" class="ranked-list"></div>
+        </div>
+        <div class="col">
+          <div class="chart-label">THREAT CONTRIBUTION MAP</div>
+          <canvas id="c-radar" width="200" height="200"></canvas>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PANEL 3: MULTI-SELECTION ACCORDION -->
+  <section class="panel" id="panel-multi">
+    <div class="panel-header">
+      <span class="panel-title">MULTI-SELECTION ANALYSIS</span>
+      <span class="panel-dot"></span>
+    </div>
+    <div class="panel-body">
+
+      <div class="tab-row">
+        <button class="tab-btn active" id="tab-thr"  onclick="switchTab('threats')">THREAT → CONTROLS</button>
+        <button class="tab-btn"        id="tab-ctrl" onclick="switchTab('controls')">CONTROL → THREATS</button>
+      </div>
+
+      <!-- THREATS TAB -->
+      <div id="tab-content-threats">
+        <div class="search-check-row">
+          <input id="mt-search" class="cyber-input" placeholder="Filter threats..."
+                 oninput="filterCheckboxes('mt-search','mt-checkbox-list','mt-sel-count')"/>
+          <div class="check-actions">
+            <button class="cyber-btn-sm" onclick="selectAllCheckboxes('mt-checkbox-list','mt-sel-count')">ALL</button>
+            <button class="cyber-btn-sm" onclick="clearAllCheckboxes('mt-checkbox-list','mt-sel-count')">CLEAR</button>
+            <span class="sel-count" id="mt-sel-count">0 selected</span>
+          </div>
+        </div>
+        <div class="checkbox-list" id="mt-checkbox-list"></div>
+        <div class="btn-row">
+          <button class="cyber-btn"       onclick="runMultiThreats()">▶ ANALYSE THREATS</button>
+          <button class="cyber-btn green" onclick="runCombined()">⊕ COMBINED SCORE</button>
+        </div>
+        <div class="score-box" id="combined-score-box" style="display:none">
+          <div class="score-row">
+            <span class="score-label">COMPANY RISK SCORE</span>
+            <span class="score-val"       id="combined-risk">--</span>
+          </div>
+          <div class="score-row">
+            <span class="score-label">SAFETY PROBABILITY</span>
+            <span class="score-val green" id="combined-safety">--</span>
+          </div>
+        </div>
+        <div id="multi-threat-accordion" class="accordion"></div>
+      </div>
+
+      <!-- CONTROLS TAB -->
+      <div id="tab-content-controls" style="display:none">
+        <div class="search-check-row">
+          <input id="mc-search" class="cyber-input" placeholder="Filter controls..."
+                 oninput="filterCheckboxes('mc-search','mc-checkbox-list','mc-sel-count')"/>
+          <div class="check-actions">
+            <button class="cyber-btn-sm" onclick="selectAllCheckboxes('mc-checkbox-list','mc-sel-count')">ALL</button>
+            <button class="cyber-btn-sm" onclick="clearAllCheckboxes('mc-checkbox-list','mc-sel-count')">CLEAR</button>
+            <span class="sel-count" id="mc-sel-count">0 selected</span>
+          </div>
+        </div>
+        <div class="checkbox-list" id="mc-checkbox-list"></div>
+        <div class="btn-row">
+          <button class="cyber-btn" onclick="runMultiControls()">▶ ANALYSE CONTROLS</button>
+        </div>
+        <div id="multi-control-accordion" class="accordion"></div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- PANEL 4: ML RISK TREND + CLUSTERS -->
+  <section class="panel">
+    <div class="panel-header">
+      <span class="panel-title">ML PREDICTIVE RISK TREND</span>
+      <span class="panel-dot"></span>
+    </div>
+    <div class="panel-body">
+      <canvas id="trend-chart" height="180"></canvas>
+      <div class="legend-row">
+        <span class="leg red"><span class="leg-dot"></span>Overall Risk</span>
+        <span class="leg green"><span class="leg-dot"></span>Controlled Risk</span>
+      </div>
+      <div class="chart-label" style="margin-top:12px">ML THREAT CLUSTERING</div>
+      <canvas id="cluster-chart" height="140"></canvas>
+    </div>
+  </section>
+
+</main>
+
+<script src="js/api.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/accordion.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
