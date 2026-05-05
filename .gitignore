@@ -4,6 +4,5 @@ __pycache__/
 *.pyd
 ml_models/
 *.pkl
-.env
 backend/data/
 .vscode/
