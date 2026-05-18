@@ -42,20 +42,13 @@
     <div class="panel-body">
       <div class="split">
         <div class="col">
-
           <label class="field-label">SEARCH & SELECT THREAT</label>
-
-          <!-- search row with analyse button -->
           <div class="search-analyse-row">
             <input id="t-search" class="cyber-input" placeholder="Type threat name or ID..."/>
             <button class="analyse-btn" onclick="analyseCurrentThreat()">ANALYSE</button>
           </div>
-
-          <!-- dropdown shows filtered results -->
           <select id="t-select" class="cyber-select" size="4"></select>
-          <div style="font-size:9px;color:var(--text-dim);margin-top:2px">
-            ↑ Search above · select from list · click ANALYSE
-          </div>
+          <div style="font-size:9px;color:var(--text-dim);margin-top:2px">↑ Search · select · click ANALYSE</div>
 
           <div class="meta-box" id="t-meta" style="display:none">
             <div class="meta-row">
@@ -75,7 +68,6 @@
             </div>
             <div class="impact-sentence" id="t-impact-text">--</div>
           </div>
-
           <div class="section-label">TOP 5 CONTROLS (PRIORITY ORDER)</div>
           <div id="t-controls-list" class="ranked-list"></div>
         </div>
@@ -100,20 +92,13 @@
     <div class="panel-body">
       <div class="split">
         <div class="col">
-
           <label class="field-label">SEARCH & SELECT CONTROL</label>
-
-          <!-- search row with analyse button -->
           <div class="search-analyse-row">
             <input id="c-search" class="cyber-input" placeholder="Type control name or ID..."/>
             <button class="analyse-btn" onclick="analyseCurrentControl()">ANALYSE</button>
           </div>
-
-          <!-- dropdown shows filtered results -->
           <select id="c-select" class="cyber-select" size="4"></select>
-          <div style="font-size:9px;color:var(--text-dim);margin-top:2px">
-            ↑ Search above · select from list · click ANALYSE
-          </div>
+          <div style="font-size:9px;color:var(--text-dim);margin-top:2px">↑ Search · select · click ANALYSE</div>
 
           <div class="meta-box" id="c-meta" style="display:none">
             <div class="meta-row">
@@ -127,7 +112,6 @@
               <span class="star-num" id="c-eff-num">(--/5)</span>
             </div>
           </div>
-
           <div class="section-label">TOP 5 THREATS COVERED</div>
           <div id="c-threats-list" class="ranked-list"></div>
         </div>
@@ -146,10 +130,10 @@
       <span class="panel-dot"></span>
     </div>
     <div class="panel-body">
-
       <div class="tab-row">
         <button class="tab-btn active" id="tab-thr"  onclick="switchTab('threats')">THREAT → CONTROLS</button>
         <button class="tab-btn"        id="tab-ctrl" onclick="switchTab('controls')">CONTROL → THREATS</button>
+        <button class="tab-btn"        id="tab-unk"  onclick="switchTab('unknown')">🔍 UNKNOWN PREDICT</button>
       </div>
 
       <!-- THREATS TAB -->
@@ -199,6 +183,37 @@
         <div id="multi-control-accordion" class="accordion"></div>
       </div>
 
+      <!-- UNKNOWN PREDICT TAB -->
+      <div id="tab-content-unknown" style="display:none">
+        <div class="unknown-box">
+
+          <!-- Threat → Controls -->
+          <div class="unk-section">
+            <label class="field-label">TYPE ANY NEW THREAT → GET SUGGESTED CONTROLS</label>
+            <div class="search-analyse-row">
+              <input id="unk-threat-input" class="cyber-input"
+                     placeholder="e.g. Quantum Computing Attack, AI Deepfake Bypass..."/>
+              <button class="analyse-btn" onclick="predictUnknownThreat()">PREDICT</button>
+            </div>
+            <div id="unk-threat-result" class="unk-result" style="display:none"></div>
+          </div>
+
+          <div class="unk-divider"></div>
+
+          <!-- Control → Threats -->
+          <div class="unk-section">
+            <label class="field-label">TYPE ANY NEW CONTROL → GET SUGGESTED THREATS IT COVERS</label>
+            <div class="search-analyse-row">
+              <input id="unk-control-input" class="cyber-input"
+                     placeholder="e.g. Quantum Firewall, Neural IDS, Biometric WAF..."/>
+              <button class="analyse-btn" onclick="predictUnknownControl()">PREDICT</button>
+            </div>
+            <div id="unk-control-result" class="unk-result" style="display:none"></div>
+          </div>
+
+        </div>
+      </div>
+
     </div>
   </section>
 
@@ -214,7 +229,7 @@
         <span class="leg red"><span class="leg-dot"></span>Overall Risk</span>
         <span class="leg green"><span class="leg-dot"></span>Controlled Risk</span>
       </div>
-      <div class="chart-label" style="margin-top:12px">ML THREAT CLUSTERING</div>
+      <div class="chart-label" style="margin-top:12px">ML THREAT CLUSTERING (Ensemble)</div>
       <canvas id="cluster-chart" height="140"></canvas>
     </div>
   </section>

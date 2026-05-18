@@ -245,3 +245,60 @@ html,body{height:100%;background:var(--bg);color:var(--text);font-family:var(--f
 .cyber-select[size="4"] {
   height: 80px;
 }
+
+/* ── UNKNOWN PREDICT TAB ──────────────────────────────────────── */
+.unknown-box { display: flex; flex-direction: column; gap: 14px; }
+.unk-section  { display: flex; flex-direction: column; gap: 6px; }
+.unk-divider  { height: 1px; background: var(--border); margin: 4px 0; }
+
+.unk-result {
+  border: 1px solid var(--border);
+  background: rgba(0,0,0,.3);
+  padding: 10px;
+  margin-top: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.unk-loading {
+  font-size: 11px;
+  color: var(--accent);
+  font-family: var(--font-head);
+  letter-spacing: 1px;
+  animation: pulse 1s ease-in-out infinite;
+}
+
+.unk-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.unk-title {
+  font-family: var(--font-head);
+  font-size: 11px;
+  color: var(--text);
+}
+
+.unk-val {
+  font-family: var(--font-head);
+  font-size: 11px;
+  color: var(--accent);
+}
+
+.unk-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.unk-model {
+  font-size: 10px;
+  color: var(--amber);
+  font-style: italic;
+}
