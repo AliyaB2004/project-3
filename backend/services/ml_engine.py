@@ -139,6 +139,7 @@ REAL_WORLD_THREAT_CONTROLS = {
         {"name": "Secure Boot + TPM 2.0 Attestation",             "effectiveness": 92, "source": "NIST"},
         {"name": "Firmware Signing + Integrity Verification",      "effectiveness": 90, "source": "UEFI Forum"},
     ],
+    
     "iot": [
         {"name": "IoT Device Authentication + PKI",               "effectiveness": 85, "source": "NIST IoT"},
         {"name": "Network Segmentation for IoT Devices",          "effectiveness": 88, "source": "CIS"},
