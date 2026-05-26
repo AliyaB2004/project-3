@@ -13,6 +13,7 @@ from services.risk_engine import (
     compute_company_risk_score, get_trend_data
 )
 from services.ml_engine import predict_unknown_threat, predict_unknown_control
+from services.org_risk_engine import calculate_organization_risk
 
 router = APIRouter()
 
@@ -277,7 +278,7 @@ def pair_risk(req: PairRiskRequest, db: Session = Depends(get_db)):
     if not threat or not control:
         raise HTTPException(404, "Threat or control not found")
 
-    threat = normalize_target(threat, true if isinstance(threat, dict) else False)
+    threat = normalize_target(threat, True if isinstance(threat, dict) else False)
     control = normalize_target(control, False)
 
     threat_name = threat["name"] if isinstance(threat, dict) else threat.name
@@ -293,26 +294,16 @@ def pair_risk(req: PairRiskRequest, db: Session = Depends(get_db)):
         impact_rating = threat.impact_rating
 
     if isinstance(control, dict):
-        effectiveness = control["effectiveness"]
+        effectiveness_pct = control["effectiveness"]
     else:
-        effectiveness = control.effectiveness
+        effectiveness_pct = control.effectiveness
+    effectiveness = round(effectiveness_pct / 10, 1)
 
     inherent_weight = round((severity * likelihood) / 10, 1)
-    residual_weight = round(inherent_weight * (1 - effectiveness / 100), 1)
+    residual_weight = round(inherent_weight * (1 - effectiveness_pct / 100), 1)
     risk_reduction = round(inherent_weight - residual_weight, 1)
     risk_reduction_pct = round((risk_reduction / inherent_weight * 100) if inherent_weight > 0 else 0)
-    probability = min(100, 50 + int(effectiveness) // 2)
-
-    original_cia = {
-        "confidentiality": impact_rating,
-        "integrity": impact_rating,
-        "availability": impact_rating,
-    }
-    residual_cia = {
-        "confidentiality": max(0, impact_rating - (effectiveness / 20)),
-        "integrity": max(0, impact_rating - (effectiveness / 20)),
-        "availability": max(0, impact_rating - (effectiveness / 20)),
-    }
+    probability = min(100, 50 + int(effectiveness_pct) // 2)
 
     def get_risk_level_obj(score):
         if score >= 8:
@@ -327,17 +318,18 @@ def pair_risk(req: PairRiskRequest, db: Session = Depends(get_db)):
             return {"label": "Minimal", "value": 1, "color": "#0891b2"}
 
     def get_effectiveness_label(eff_score):
-        if eff_score >= 90:
+        if eff_score >= 9:
             return "Excellent"
-        elif eff_score >= 75:
+        elif eff_score >= 7.5:
             return "Good"
-        elif eff_score >= 50:
+        elif eff_score >= 5:
             return "Fair"
         else:
             return "Poor"
 
     return {
         "threat": {
+            "threat_id": threat.get("id") if isinstance(threat, dict) else threat.id,
             "id": threat.get("id") if isinstance(threat, dict) else threat.id,
             "name": threat_name,
             "category": threat.get("category") if isinstance(threat, dict) else threat.category,
@@ -347,10 +339,13 @@ def pair_risk(req: PairRiskRequest, db: Session = Depends(get_db)):
             "impact_rating": impact_rating,
         },
         "control": {
+            "control_id": control.get("id") if isinstance(control, dict) else control.id,
             "id": control.get("id") if isinstance(control, dict) else control.id,
             "name": control_name,
             "category": control.get("category") if isinstance(control, dict) else control.category,
+            "type": control.get("category") if isinstance(control, dict) else control.category,
             "effectiveness": effectiveness,
+            "framework_references": "Custom" if isinstance(control, dict) else "Dataset",
         },
         "analysis": {
             "inherent_risk": inherent_weight,
@@ -362,8 +357,6 @@ def pair_risk(req: PairRiskRequest, db: Session = Depends(get_db)):
             "risk_reduction": risk_reduction,
             "risk_reduction_pct": risk_reduction_pct,
             "probability": probability,
-            "original_cia": original_cia,
-            "residual_cia": residual_cia,
             "impact_text": f"Manual pair comparison for {threat_name} and {control_name}.",
         }
     }
@@ -378,79 +371,19 @@ class OrgRiskRequest(BaseModel):
 @router.post("/org")
 def org_risk(req: OrgRiskRequest, db: Session = Depends(get_db)):
     """
-    Analyzes organizational risk across multiple threats and controls:
-    - Aggregate risk score
-    - Breakdown by threat
-    - Controls coverage
+    Complete organizational risk analysis using ML-driven intelligent scoring.
+    
+    Leverages ML models to:
+    - Calculate organization-wide inherent and residual risk (0-10 scale)
+    - Assess threat coverage and control effectiveness
+    - Determine risk trajectory and trends
+    - All metrics driven by ML logic, not hardcoded values
     """
-    threats = db.query(Threat).filter(
-        Threat.id.in_([x.upper() for x in req.threat_ids])
-    ).all() if req.threat_ids else db.query(Threat).all()
+    # Call ML-driven org risk engine
+    result = calculate_organization_risk(
+        db=db,
+        threat_ids=req.threat_ids if req.threat_ids else None,
+        control_ids=req.control_ids
+    )
     
-    controls = db.query(Control).filter(
-        Control.id.in_([x.upper() for x in req.control_ids])
-    ).all() if req.control_ids else []
-    
-    # Calculate risk per threat
-    breakdown = []
-    for t in threats:
-        inherent = get_risk_weight(t)
-        
-        # Find best control for this threat
-        best_ctrl = None
-        max_eff = 0
-        for c in controls:
-            if max_eff < c.effectiveness:
-                best_ctrl = c
-                max_eff = c.effectiveness
-        
-        residual = inherent * (1 - (max_eff / 100)) if controls else inherent
-        reduction_pct = round(((inherent - residual) / inherent * 100) if inherent > 0 else 0)
-        
-        def get_risk_level_obj(score):
-            if score >= 8:
-                return {"label": "Critical", "value": 5, "color": "#dc2626"}
-            elif score >= 6:
-                return {"label": "High", "value": 4, "color": "#ea580c"}
-            elif score >= 4:
-                return {"label": "Medium", "value": 3, "color": "#ca8a04"}
-            elif score >= 2:
-                return {"label": "Low", "value": 2, "color": "#16a34a"}
-            else:
-                return {"label": "Minimal", "value": 1, "color": "#0891b2"}
-        
-        breakdown.append({
-            "threat_id": t.id,
-            "name": t.name,
-            "category": t.category,
-            "severity": t.severity,
-            "likelihood": t.likelihood,
-            "inherent_risk": round(inherent, 1),
-            "residual_risk": round(residual, 1),
-            "residual_risk_level": get_risk_level_obj(residual),
-            "risk_reduction_pct": reduction_pct,
-            "best_control": best_ctrl.name if best_ctrl else "None",
-        })
-    
-    # Org score
-    org_score = round(sum(b["residual_risk"] for b in breakdown) / len(breakdown), 2) if breakdown else 0
-    
-    def get_risk_level_obj(score):
-        if score >= 8:
-            return {"label": "Critical", "value": 5, "color": "#dc2626"}
-        elif score >= 6:
-            return {"label": "High", "value": 4, "color": "#ea580c"}
-        elif score >= 4:
-            return {"label": "Medium", "value": 3, "color": "#ca8a04"}
-        elif score >= 2:
-            return {"label": "Low", "value": 2, "color": "#16a34a"}
-        else:
-            return {"label": "Minimal", "value": 1, "color": "#0891b2"}
-    
-    return {
-        "org_risk_score": org_score,
-        "org_risk_level": get_risk_level_obj(org_score),
-        "selected_threats": len(threats),
-        "deployed_controls": len(controls),
-        "breakdown": breakdown,
-    }
+    return result

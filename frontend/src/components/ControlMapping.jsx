@@ -33,7 +33,7 @@ export default function ControlMapping({ controls, threats, threatCats }) {
   ]
 
   const normalizeUnknownControl = (data) => {
-    const effectiveness = data.inferred_effectiveness || 75
+    const effectiveness = data.inferred_effectiveness_1_10 || ((data.inferred_effectiveness || 75) / 10)
     return {
       control: {
         control_id: data.input_name,
@@ -41,8 +41,8 @@ export default function ControlMapping({ controls, threats, threatCats }) {
         name: data.input_name,
         category: data.inferred_category || 'Custom',
         type: data.inferred_category || 'Custom',
-        effectiveness: effectiveness,
-        effectiveness_1_5: Math.round(effectiveness / 20),
+        effectiveness: Number(effectiveness.toFixed(1)),
+        effectiveness_1_5: Math.round((data.inferred_effectiveness || 75) / 20),
         framework_references: '',
       },
       recommendations: (data.suggested_threats || []).map((thr) => ({
@@ -54,13 +54,14 @@ export default function ControlMapping({ controls, threats, threatCats }) {
         likelihood: thr.likelihood,
         impact: thr.impact,
         impact_rating: thr.impact_rating,
-        ml_score: Number(thr.risk_weight || 0),
-        residual_risk: Number((thr.risk_weight || 0).toFixed(1)),
+        reference: thr.id,
+        ml_score: Number(thr.ml_score || thr.risk_weight || 0),
+        residual_risk: Number((thr.residual_risk ?? thr.risk_weight ?? 0).toFixed(1)),
         risk_level: {
-          label: thr.risk_level || 'Medium',
+          label: thr.risk_level?.label || thr.risk_level || 'Medium',
         },
-        probability: Math.min(100, (thr.probability_1_5 || 3) * 20),
-        effectiveness: effectiveness,
+        probability: thr.probability ?? Math.min(100, (thr.probability_1_5 || 3) * 20),
+        effectiveness: Number(effectiveness.toFixed(1)),
         impact_text: thr.impact || `Predicted threat risk for ${data.input_name}`,
       })),
     }
@@ -97,7 +98,12 @@ export default function ControlMapping({ controls, threats, threatCats }) {
         if (!item?.value?.toString().trim()) continue
         console.log('Calling backend for control:', item.value)
         const result = await fetchControlRecommendations(item)
-        if (result) output.push(result)
+        if (result) {
+          result.recommendations = [...(result.recommendations || [])]
+            .sort((a, b) => Number(b.ml_score || b.priority_score || 0) - Number(a.ml_score || a.priority_score || 0))
+            .map((rec, idx) => ({ ...rec, rank: idx + 1 }))
+          output.push(result)
+        }
       }
 
       setResults(output)
@@ -282,7 +288,14 @@ function ThreatCard({ rec, rank, controlName }) {
             <div style={{ fontSize: 11, color: 'var(--text3)' }}>{rec.category} · {rec.reference}</div>
           </div>
         </div>
-        <RiskBadge level={rec.risk_level} />
+        <div style={{ textAlign: 'right', flexShrink: 0 }}>
+          <RiskBadge level={rec.risk_level} />
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginTop: 6 }}>ML Score</div>
+          <div style={{ fontSize: 18, fontWeight: 700 }}>{Number(rec.ml_score || 0).toFixed(1)}</div>
+          {rec.fit_score !== undefined && (
+            <div style={{ fontSize: 10, color: 'var(--text3)' }}>Fit {Number(rec.fit_score).toFixed(1)}/10</div>
+          )}
+        </div>
       </div>
 
       <div className="g4" style={{ marginTop: 12 }}>
@@ -296,6 +309,11 @@ function ThreatCard({ rec, rank, controlName }) {
           <div style={{ fontSize: 16, fontWeight: 700, color: eColor, marginBottom: 4 }}>
             {rec.effectiveness}/10 <span style={{ fontSize: 10, color: eColor }}>{effLabel(rec.effectiveness)}</span>
           </div>
+          {rec.adjusted_effectiveness_pct !== undefined && (
+            <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 4 }}>
+              Applied: {Number(rec.adjusted_effectiveness_pct).toFixed(1)}%
+            </div>
+          )}
           <Bar value={rec.effectiveness} color={eColor} />
         </div>
         <div>

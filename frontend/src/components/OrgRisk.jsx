@@ -1,12 +1,10 @@
 import React, { useState, useCallback } from 'react'
 import ReactSelect from 'react-select'
 import {
-  BarChart, Bar as RBar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, Legend
+  BarChart, Bar as RBar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell
 } from 'recharts'
 import { riskOrg } from '../api/api'
-import { RiskBadge, Bar, SectionTitle, Spinner, riskColor, effColor, effLabel, ScoreBadge } from './Shared'
-
-const RL_ORDER = { Critical: 0, High: 1, Medium: 2, Low: 3 }
+import { Bar, SectionTitle, Spinner, riskColor, effColor, ScoreBadge, RiskBadge } from './Shared'
 
 export default function OrgRisk({ threats, controls }) {
   const [selT, setSelT] = useState([])
@@ -131,7 +129,9 @@ function OrgResult({ data }) {
 
   /* Donut-like coverage stats */
   const levelCounts = data.breakdown.reduce((acc, row) => {
-    const lbl = row.residual_risk_level?.label || 'Low'
+    const lbl = row.residual_risk_level?.label === 'Minimal'
+      ? 'Low'
+      : row.residual_risk_level?.label || 'Low'
     acc[lbl] = (acc[lbl] || 0) + 1
     return acc
   }, {})
@@ -164,23 +164,43 @@ function OrgResult({ data }) {
           <Bar value={score} color={borderCol} height={10} />
         </div>
 
-        {/* Stats row */}
         <div className="g4" style={{ marginTop: 16 }}>
           <div className="metric">
-            <div className="metric-label">Coverage ≥50% eff.</div>
-            <div className="metric-val" style={{ color: '#16a34a' }}>{data.coverage_pct}%</div>
+            <div className="metric-label">Inherent risk</div>
+            <div className="metric-val" style={{ color: riskColor(data.org_risk_level?.label) }}>{data.org_inherent_risk}/10</div>
           </div>
           <div className="metric">
-            <div className="metric-label">Gap / uncovered</div>
-            <div className="metric-val" style={{ color: '#dc2626' }}>{data.gap_pct}%</div>
+            <div className="metric-label">Residual risk</div>
+            <div className="metric-val" style={{ color: borderCol }}>{data.org_residual_risk}/10</div>
+          </div>
+          <div className="metric">
+            <div className="metric-label">Risk reduction</div>
+            <div className="metric-val" style={{ color: '#16a34a' }}>{data.overall_risk_reduction_pct}%</div>
+          </div>
+          <div className="metric">
+            <div className="metric-label">Avg effectiveness</div>
+            <div className="metric-val" style={{ color: effColor(data.avg_control_effectiveness) }}>{data.avg_control_effectiveness}/10</div>
+          </div>
+          <div className="metric">
+            <div className="metric-label">Coverage</div>
+            <div className="metric-val" style={{ color: riskColor(data.coverage_level?.label) }}>{data.coverage_pct}%</div>
+            <div style={{ marginTop: 6, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <RiskBadge level={data.coverage_level} />
+              <span style={{ fontSize: 11, color: 'var(--text3)' }}>exposure</span>
+            </div>
+          </div>
+          <div className="metric">
+            <div className="metric-label">Gap</div>
+            <div className="metric-val" style={{ color: riskColor(data.gap_level?.label) }}>{data.gap_pct}%</div>
+            <div style={{ marginTop: 6 }}><RiskBadge level={data.gap_level} /></div>
           </div>
           <div className="metric">
             <div className="metric-label">Threats covered</div>
             <div className="metric-val" style={{ color: '#16a34a' }}>{data.covered_count}</div>
           </div>
           <div className="metric">
-            <div className="metric-label">Threats at risk</div>
-            <div className="metric-val" style={{ color: '#dc2626' }}>{data.gap_count}</div>
+            <div className="metric-label">Risk trend</div>
+            <div className="metric-val" style={{ color: data.risk_trend === 'Improving' ? '#16a34a' : data.risk_trend === 'Worsening' ? '#dc2626' : '#ca8a04', fontSize: 18 }}>{data.risk_trend}</div>
           </div>
         </div>
 
@@ -254,6 +274,8 @@ function OrgResult({ data }) {
               <Bar value={row.residual_risk} color={rc} height={5} />
               <div style={{ display: 'flex', gap: 16, marginTop: 6, fontSize: 11 }}>
                 <span style={{ color: '#16a34a' }}>↓ {row.risk_reduction_pct}% reduced</span>
+                <span style={{ color: riskColor(row.coverage_level?.label) }}>Coverage: <strong>{row.coverage_score}%</strong> ({row.coverage_condition})</span>
+                <span style={{ color: riskColor(row.gap_level?.label) }}>Gap: <strong>{row.gap_score}%</strong> ({row.gap_condition})</span>
                 <span style={{ color: 'var(--text3)' }}>Probability: <strong style={{ color: row.probability > 60 ? '#dc2626' : row.probability > 35 ? '#ca8a04' : '#16a34a' }}>{row.probability}%</strong></span>
               </div>
             </div>

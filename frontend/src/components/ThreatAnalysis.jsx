@@ -29,11 +29,8 @@ export default function ThreatAnalysis({ threats, controls, controlCats }) {
   }))
 
   const typeOptions = [
-    { value: '', label: 'All types' },
-    { value: 'Preventive', label: 'Preventive' },
-    { value: 'Detective', label: 'Detective' },
-    { value: 'Corrective', label: 'Corrective' },
-    { value: 'Deterrent', label: 'Deterrent' },
+    { value: '', label: 'All control categories' },
+    ...controlCats.map(c => ({ value: c, label: c })),
   ]
 
   const normalizeUnknownThreat = (data) => {
@@ -57,7 +54,9 @@ export default function ThreatAnalysis({ threats, controls, controlCats }) {
       },
       recommendations: (data.suggested_controls || []).map((ctrl) => {
         const eff = ctrl.effectiveness || 50
-        const residual = Number((raw * (1 - eff / 100)).toFixed(1))
+        const residual = ctrl.residual_risk || Number((raw * (1 - eff / 100)).toFixed(1))
+        const mlScore = ctrl.ml_score || eff  // Use backend ml_score if available
+        const riskReductionPct = ctrl.risk_reduction_pct ?? Number((((raw - residual) / raw) * 100).toFixed(1))
         return {
           control_id: ctrl.id,
           id: ctrl.id,
@@ -66,14 +65,15 @@ export default function ThreatAnalysis({ threats, controls, controlCats }) {
           type: ctrl.category,
           effectiveness: eff,
           effectiveness_1_5: Math.round(eff / 20),
-          ml_score: Number(ctrl.effectiveness || 50),
+          ml_score: mlScore,  // Updated to use actual ML score from backend
           residual_risk: residual,
           risk_level: { label: scoreToLevel(residual) },
-          probability: Math.min(100, 50 + eff / 2),
+          probability: ctrl.probability ?? Math.min(100, 50 + eff * 5),
+          risk_reduction_pct: riskReductionPct,
           framework_references: ctrl.source || '',
           impact_text: `Implementing ${ctrl.name} on ${data.input_name} is predicted to reduce risk from ${raw.toFixed(1)} to ${residual}.`, 
         }
-      })
+      }).filter(r => r && r.control_id)  // Filter out any undefined items
     }
   }
 
@@ -192,7 +192,7 @@ export default function ThreatAnalysis({ threats, controls, controlCats }) {
 
           {/* Control type filter */}
           <div style={{ minWidth: 140 }}>
-            <div className="label">Control type</div>
+            <div className="label">Control category</div>
             <select value={ctrlType} onChange={e => setCtrlType(e.target.value)}>
               {typeOptions.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
@@ -251,23 +251,6 @@ function ThreatResult({ data, index }) {
 
       {open && (
         <>
-          {/* CIA impacts */}
-          <div className="g3" style={{ marginBottom: 16 }}>
-            {[
-              { k: 'impact_confidentiality', label: 'Confidentiality', col: '#a78bfa' },
-              { k: 'impact_integrity',       label: 'Integrity',       col: '#fb923c' },
-              { k: 'impact_availability',    label: 'Availability',    col: '#38bdf8' },
-            ].map(({ k, label, col }) => (
-              <div key={k} className="metric">
-                <div className="metric-label">{label}</div>
-                <div style={{ fontSize: 20, fontWeight: 700, color: col, marginBottom: 4 }}>
-                  {threat[k]}<span style={{ fontSize: 12, color: 'var(--text3)' }}>/10</span>
-                </div>
-                <Bar value={threat[k]} color={col} />
-              </div>
-            ))}
-          </div>
-
           <SectionTitle>Recommended controls — priority order (ML score)</SectionTitle>
 
           {recommendations.map((rec, i) => (

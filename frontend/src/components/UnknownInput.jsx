@@ -139,8 +139,14 @@ export default function UnknownInput() {
 }
 
 function ThreatPredictionResult({ data, inputName }) {
-  const { threat_profile, recommendations } = data
   const [open, setOpen] = useState(true)
+  
+  // Handle both old and new API response formats
+  const inferred_severity = data.inferred_severity_1_10 || data.inferred_severity || 5
+  const inferred_likelihood = data.inferred_likelihood_1_10 || data.inferred_likelihood || 5
+  const original_risk = data.original_risk || (inferred_severity * inferred_likelihood / 10)
+  const residual_risk = data.residual_risk || original_risk * 0.5
+  const suggestions = data.suggested_controls || data.recommendations || []
 
   return (
     <div className="card" style={{ marginBottom: 16, borderColor: '#ea580c' + '44' }}>
@@ -158,37 +164,37 @@ function ThreatPredictionResult({ data, inputName }) {
 
       {open && (
         <>
-          {threat_profile && (
-            <div style={{
-              background: 'var(--bg3)',
-              borderRadius: 8,
-              padding: '14px 16px',
-              marginBottom: 14,
-              border: '1px solid var(--border)'
-            }}>
-              <div className="label">Predicted threat profile</div>
-              <div className="g3" style={{ marginTop: 12 }}>
-                {[
-                  { label: 'Severity', value: threat_profile.severity, max: 10, color: '#dc2626' },
-                  { label: 'Likelihood', value: threat_profile.likelihood, max: 10, color: '#ea580c' },
-                ].map(m => (
-                  <div key={m.label}>
-                    <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 4 }}>{m.label}</div>
-                    <div style={{ fontSize: 18, fontWeight: 700, color: m.color, marginBottom: 4 }}>
-                      {m.value}/{m.max}
-                    </div>
-                    <Bar value={m.value} max={m.max} color={m.color} />
+          <div style={{
+            background: 'var(--bg3)',
+            borderRadius: 8,
+            padding: '14px 16px',
+            marginBottom: 14,
+            border: '1px solid var(--border)'
+          }}>
+            <div className="label">Predicted threat profile</div>
+            <div className="g3" style={{ marginTop: 12 }}>
+              {[
+                { label: 'Severity', value: inferred_severity, max: 10, color: '#dc2626' },
+                { label: 'Likelihood', value: inferred_likelihood, max: 10, color: '#ea580c' },
+                { label: 'Original Risk', value: original_risk, max: 10, color: '#f59e0b' },
+                { label: 'Residual Risk', value: residual_risk, max: 10, color: '#16a34a' },
+              ].map(m => (
+                <div key={m.label}>
+                  <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 4 }}>{m.label}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: m.color, marginBottom: 4 }}>
+                    {m.value.toFixed(1)}/{m.max}
                   </div>
-                ))}
-              </div>
+                  <Bar value={m.value} max={m.max} color={m.color} />
+                </div>
+              ))}
             </div>
-          )}
+          </div>
 
-          <SectionTitle>Recommended controls — priority order</SectionTitle>
+          <SectionTitle>Recommended controls — priority order (ML score)</SectionTitle>
 
-          {recommendations && recommendations.length > 0 ? (
-            recommendations.map((rec, i) => (
-              <ControlCard key={rec.id} rec={rec} rank={i + 1} />
+          {suggestions && suggestions.length > 0 ? (
+            suggestions.map((rec, i) => (
+              <UnknownControlCard key={rec.id || `unknown-${i}`} rec={rec} rank={i + 1} />
             ))
           ) : (
             <div style={{ color: 'var(--text3)', fontSize: 13, padding: '16px 0' }}>
@@ -202,8 +208,11 @@ function ThreatPredictionResult({ data, inputName }) {
 }
 
 function ControlPredictionResult({ data, inputName }) {
-  const { control_profile, recommendations } = data
   const [open, setOpen] = useState(true)
+  
+  // Handle both old and new API response formats
+  const inferred_effectiveness = data.inferred_effectiveness_1_10 || data.inferred_effectiveness / 10 || 7.5
+  const suggestions = data.suggested_threats || data.recommendations || []
 
   return (
     <div className="card" style={{ marginBottom: 16, borderColor: '#3b82f6' + '44' }}>
@@ -221,30 +230,28 @@ function ControlPredictionResult({ data, inputName }) {
 
       {open && (
         <>
-          {control_profile && (
-            <div style={{
-              background: 'var(--bg3)',
-              borderRadius: 8,
-              padding: '14px 16px',
-              marginBottom: 14,
-              border: '1px solid var(--border)'
-            }}>
-              <div className="label">Predicted control profile</div>
-              <div style={{ marginTop: 12 }}>
-                <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 4 }}>Effectiveness</div>
-                <div style={{ fontSize: 18, fontWeight: 700, color: '#3b82f6', marginBottom: 4 }}>
-                  {control_profile.effectiveness}/100
-                </div>
-                <Bar value={control_profile.effectiveness} max={100} color="#3b82f6" />
+          <div style={{
+            background: 'var(--bg3)',
+            borderRadius: 8,
+            padding: '14px 16px',
+            marginBottom: 14,
+            border: '1px solid var(--border)'
+          }}>
+            <div className="label">Predicted control profile</div>
+            <div style={{ marginTop: 12 }}>
+              <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 4 }}>Effectiveness</div>
+              <div style={{ fontSize: 18, fontWeight: 700, color: '#3b82f6', marginBottom: 4 }}>
+                {inferred_effectiveness.toFixed(1)}/10
               </div>
+              <Bar value={inferred_effectiveness} max={10} color="#3b82f6" />
             </div>
-          )}
+          </div>
 
-          <SectionTitle>Mitigated threats — priority order</SectionTitle>
+          <SectionTitle>Mitigated threats — priority order (ML score)</SectionTitle>
 
-          {recommendations && recommendations.length > 0 ? (
-            recommendations.map((rec, i) => (
-              <ThreatCard key={rec.id} rec={rec} rank={i + 1} />
+          {suggestions && suggestions.length > 0 ? (
+            suggestions.map((rec, i) => (
+              <UnknownThreatCard key={rec.id || `unknown-${i}`} rec={rec} rank={i + 1} />
             ))
           ) : (
             <div style={{ color: 'var(--text3)', fontSize: 13, padding: '16px 0' }}>
@@ -301,6 +308,112 @@ function ThreatCard({ rec, rank }) {
         <div style={{ textAlign: 'right', flexShrink: 0 }}>
           <div style={{ fontSize: 10, color: 'var(--text3)' }}>Risk Score</div>
           <div style={{ fontSize: 20, fontWeight: 700, color: riskColor_ }}>{rec.risk_score.toFixed(1)}</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function UnknownControlCard({ rec, rank }) {
+  const eColor = effColor(rec.effectiveness || 5)
+  const mlScore = rec.ml_score || 0
+  const residualRisk = rec.residual_risk || 0
+  const probability = rec.probability || 0
+  const riskReduction = rec.risk_reduction_pct || 0
+  const relevance = rec.relevance_score || 0
+
+  return (
+    <div style={{
+      background: 'var(--bg3)', borderRadius: 8, padding: '14px 16px',
+      marginBottom: 10, border: '1px solid var(--border)'
+    }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flex: 1 }}>
+          <div className="rank">{rank}</div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 2 }}>{rec.name}</div>
+            <div style={{ fontSize: 11, color: 'var(--text3)' }}>{rec.category} {rec.is_real_world ? '- Real-world' : '- Dataset'}</div>
+          </div>
+        </div>
+      </div>
+      
+      <div className="g4" style={{ marginTop: 8 }}>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>ML Score</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#3b82f6' }}>{mlScore.toFixed(2)}</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Effectiveness</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: eColor }}>{(rec.effectiveness || 5).toFixed(1)}/10</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Residual Risk</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: riskColor(scoreToLevel(residualRisk)) }}>{residualRisk.toFixed(1)}/10</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Probability</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: probability >= 90 ? '#16a34a' : '#ca8a04' }}>{probability.toFixed(1)}%</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Risk Reduction</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#16a34a' }}>{riskReduction.toFixed(1)}%</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Relevance</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#a78bfa' }}>{relevance.toFixed(1)}/10</div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function UnknownThreatCard({ rec, rank }) {
+  const severity = rec.severity || 5
+  const likelihood = rec.likelihood || 5
+  const mlScore = rec.ml_score || 0
+  const residualRisk = rec.residual_risk || 0
+  const probability = rec.probability || 0
+  const riskReduction = rec.risk_reduction_pct || 0
+
+  return (
+    <div style={{
+      background: 'var(--bg3)', borderRadius: 8, padding: '14px 16px',
+      marginBottom: 10, border: '1px solid var(--border)'
+    }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 10 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start', flex: 1 }}>
+          <div className="rank">{rank}</div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 2 }}>{rec.name}</div>
+            <div style={{ fontSize: 11, color: 'var(--text3)' }}>{rec.category} {rec.is_real_world ? '- Real-world' : '- Dataset'}</div>
+          </div>
+        </div>
+      </div>
+      
+      <div className="g4" style={{ marginTop: 8 }}>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Severity</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#dc2626' }}>{severity.toFixed(1)}/10</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Likelihood</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#ea580c' }}>{likelihood.toFixed(1)}/10</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>ML Score</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#3b82f6' }}>{mlScore.toFixed(2)}</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Residual Risk</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: riskColor(scoreToLevel(residualRisk)) }}>{residualRisk.toFixed(1)}/10</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Probability</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#ca8a04' }}>{probability.toFixed(1)}%</div>
+        </div>
+        <div>
+          <div style={{ fontSize: 10, color: 'var(--text3)', marginBottom: 3 }}>Risk Reduction</div>
+          <div style={{ fontSize: 16, fontWeight: 700, color: '#16a34a' }}>{riskReduction.toFixed(1)}%</div>
         </div>
       </div>
     </div>

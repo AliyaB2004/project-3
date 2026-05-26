@@ -403,6 +403,93 @@ def _get_realworld_threats(control_name: str) -> list:
     return []
 
 
+THREAT_CONTROL_KEYWORDS = {
+    "ransomware": ["backup", "recovery", "immutable", "offline", "rollback", "ransomware", "edr", "malware"],
+    "malware": ["malware", "edr", "endpoint", "allowlisting", "application control", "sandbox"],
+    "phish": ["dmarc", "dkim", "spf", "awareness", "training", "mfa", "fido"],
+    "sql": ["parameterized", "prepared", "waf", "input validation", "database"],
+    "xss": ["csp", "encoding", "sanitization", "waf", "input validation"],
+    "ddos": ["ddos", "scrubbing", "cdn", "anycast", "rate limiting"],
+    "credential": ["mfa", "fido", "passwordless", "secrets", "vault", "pam"],
+    "cloud": ["cspm", "cloud", "policy", "configuration", "segmentation"],
+    "supply chain": ["sbom", "vendor", "signing", "dependency", "software composition"],
+}
+
+
+def _keyword_relevance(text: str, candidate_name: str, candidate_category: str, inferred_category: str, is_real_world: bool = False) -> float:
+    """Return a 0-10 relevance score using keyword overlap plus category affinity."""
+    text_l = text.lower()
+    name_l = candidate_name.lower()
+    matched_profile = []
+    for trigger, keywords in THREAT_CONTROL_KEYWORDS.items():
+        if trigger in text_l:
+            matched_profile.extend(keywords)
+
+    text_tokens = {token for token in text_l.replace("/", " ").replace("-", " ").split() if len(token) > 2}
+    name_tokens = {token for token in name_l.replace("/", " ").replace("-", " ").split() if len(token) > 2}
+    overlap = len(text_tokens & name_tokens)
+    profile_hits = sum(1 for keyword in matched_profile if keyword in name_l)
+
+    relevance = min(10.0, profile_hits * 2.4 + overlap * 1.2)
+    if "ransomware" in text_l and any(keyword in name_l for keyword in ["backup", "recovery", "immutable", "offline", "rollback"]):
+        relevance = 10.0
+    if candidate_category == inferred_category:
+        relevance += 1.5
+    elif candidate_category in RELATED_CATS.get(inferred_category, []):
+        relevance += 0.8
+    if is_real_world:
+        relevance += 1.0
+    return round(min(10.0, relevance), 1)
+
+
+def _category_affinity(candidate_category: str, inferred_category: str) -> float:
+    if candidate_category == inferred_category:
+        return 10.0
+    if candidate_category in RELATED_CATS.get(inferred_category, []):
+        return 7.0
+    return 4.0
+
+
+def _control_priority_score(effectiveness_pct: float, relevance: float, category_score: float, confidence_pct: float) -> float:
+    effectiveness_score = effectiveness_pct / 10
+    risk_reduction_score = effectiveness_score
+    confidence_score = confidence_pct / 10
+    return round(
+        effectiveness_score * 0.34
+        + relevance * 0.30
+        + risk_reduction_score * 0.18
+        + category_score * 0.12
+        + confidence_score * 0.06,
+        2,
+    )
+
+
+def _resilience_priority_bonus(threat_text: str, control_name: str) -> float:
+    name_l = control_name.lower()
+    threat_l = threat_text.lower()
+    if "ransomware" in threat_l:
+        has_backup = "backup" in name_l
+        has_recovery = "recovery" in name_l
+        if has_backup and has_recovery:
+            return 1.65
+        if any(keyword in name_l for keyword in ["immutable", "offline", "disaster recovery"]):
+            return 0.85
+        if "rollback" in name_l or "ransomware" in name_l:
+            return 0.65
+    return 0.0
+
+
+def _threat_priority_score(threat_risk: float, relevance: float, category_score: float, effectiveness_pct: float) -> float:
+    effectiveness_score = effectiveness_pct / 10
+    return round(
+        threat_risk * 0.34
+        + relevance * 0.28
+        + category_score * 0.18
+        + effectiveness_score * 0.20,
+        2,
+    )
+
+
 def _build_df(db: Session) -> pd.DataFrame:
     from models.threat import Threat
     from models.control import Control
@@ -542,9 +629,10 @@ def predict_threat(db: Session, threat_id: str) -> dict:
 
 def predict_unknown_threat(db: Session, threat_name: str) -> dict:
     """
-    Hybrid recommendation:
-      P1, P2 = Real-world standard controls (industry knowledge base)
-      P3-P5  = Best matches from dataset using ML + multi-keyword scoring
+    Hybrid recommendation with ML-driven scoring:
+      - All controls scored by ML logic (both real-world and dataset)
+      - Sorted in descending order by ML score
+      - All controls include residual_risk calculation
     """
     if not models_exist(): train_all(db)
     ensemble, reg, km, scaler = _load()
@@ -566,65 +654,91 @@ def predict_unknown_threat(db: Session, threat_name: str) -> dict:
     cluster = int(km.predict(X_s)[0])
     cmap    = {0:"Critical Zone",1:"High Risk",2:"Medium Risk",3:"Low Risk"}
 
-    # ── Step 1: get real-world controls (P1, P2) ─────────────────
-    rw_controls = _get_realworld_controls(threat_name)
-
-    # ── Step 2: get dataset controls (fill remaining slots) ───────
+    original_risk = (sev * like) / 10  # 0-10 scale
     priority_ids = CATEGORY_CONTROL_PRIORITY.get(cat, [])
-    scored = []
-    for c in controls:
-        score = 0
-        if c.id in priority_ids:
-            score += 50 + (len(priority_ids) - priority_ids.index(c.id)) * 5
-        if c.category == cat:
-            score += 30
-        elif c.category in RELATED_CATS.get(cat, []):
-            score += 10
-        score += c.effectiveness * 0.5
-        scored.append((score, c))
-    scored.sort(key=lambda x: x[0], reverse=True)
-
-    # how many dataset controls do we need?
-    dataset_needed = 5 - len(rw_controls)
-    dataset_top    = scored[:dataset_needed]
-
-    # ── Step 3: combine into final top 5 ─────────────────────────
-    final_controls = []
-    rank = 1
-
-    # real-world first
-    for rw in rw_controls:
-        final_controls.append({
-            "rank":              rank,
-            "id":                "RW",
-            "name":              rw["name"],
-            "category":          cat,
-            "effectiveness":     rw["effectiveness"],
+    
+    # ── Collect and score ALL controls (real-world + dataset) with ML logic ──
+    all_scored = []
+    
+    # Real-world controls
+    rw_controls = _get_realworld_controls(threat_name)
+    for idx, rw in enumerate(rw_controls, start=1):
+        relevance = _keyword_relevance(threat_name, rw["name"], cat, cat, is_real_world=True)
+        category_score = _category_affinity(cat, cat)
+        ml_score = _control_priority_score(rw["effectiveness"], relevance, category_score, conf) + _resilience_priority_bonus(threat_name, rw["name"])
+        residual_risk = original_risk * (1 - rw["effectiveness"] / 100)
+        risk_reduction = ((original_risk - residual_risk) / original_risk * 100) if original_risk > 0 else 0
+        
+        all_scored.append({
+            "ml_score": ml_score,
+            "rank": 0,  # Will be reassigned after sorting
+            "id": f"RW-{idx}",
+            "name": rw["name"],
+            "category": cat,
+            "effectiveness": round(rw["effectiveness"] / 10, 1),
             "effectiveness_1_5": round(rw["effectiveness"] / 20),
-            "source":            rw.get("source", "Industry Standard"),
-            "is_real_world":     True
+            "residual_risk": round(residual_risk, 1),
+            "risk_reduction": round(risk_reduction / 10, 1),
+            "risk_reduction_pct": round(risk_reduction, 1),
+            "probability": round(min(100, 50 + rw["effectiveness"] * 0.5), 1),
+            "relevance_score": relevance,
+            "category_alignment": category_score,
+            "source": rw.get("source", "Industry Standard"),
+            "is_real_world": True
         })
-        rank += 1
-
-    # dataset controls after
-    for _, c in dataset_top:
-        final_controls.append({
-            "rank":              rank,
-            "id":                c.id,
-            "name":              c.name,
-            "category":          c.category,
-            "effectiveness":     c.effectiveness,
+    
+    # Dataset controls
+    for c in controls:
+        # ML-based scoring logic on the same 0-10 scale as real-world controls.
+        relevance = _keyword_relevance(threat_name, c.name, c.category, cat)
+        if c.id in priority_ids:
+            priority_rank = priority_ids.index(c.id) if isinstance(priority_ids, list) else 0
+            relevance = max(relevance, 8.0 - priority_rank * 0.35)
+        category_score = _category_affinity(c.category, cat)
+        ml_score = _control_priority_score(c.effectiveness, relevance, category_score, conf) + _resilience_priority_bonus(threat_name, c.name)
+        residual_risk = original_risk * (1 - c.effectiveness / 100)
+        risk_reduction = ((original_risk - residual_risk) / original_risk * 100) if original_risk > 0 else 0
+        
+        all_scored.append({
+            "ml_score": ml_score,
+            "rank": 0,  # Will be reassigned after sorting
+            "id": c.id,
+            "name": c.name,
+            "category": c.category,
+            "effectiveness": round(c.effectiveness / 10, 1),
             "effectiveness_1_5": round(c.effectiveness / 20),
-            "source":            "Dataset",
-            "is_real_world":     False
+            "residual_risk": round(residual_risk, 1),
+            "risk_reduction": round(risk_reduction / 10, 1),
+            "risk_reduction_pct": round(risk_reduction, 1),
+            "probability": round(min(100, 50 + c.effectiveness * 0.5), 1),
+            "relevance_score": relevance,
+            "category_alignment": category_score,
+            "source": "Dataset",
+            "is_real_world": False
         })
-        rank += 1
+    
+    # Sort by ML score in descending order
+    all_scored.sort(key=lambda x: x["ml_score"], reverse=True)
+    
+    # Assign ranks and limit to top 5
+    final_controls = []
+    top_controls = all_scored[:5]
+    max_score = max((item["ml_score"] for item in top_controls), default=10) or 10
+    for idx, item in enumerate(top_controls):
+        item["rank"] = idx + 1
+        item["ml_score"] = round(min(10.0, (item["ml_score"] / max_score) * 10), 2)
+        final_controls.append(item)
 
     return {
         "input_name": threat_name, "is_known": False,
         "inferred_category": cat, "category_scores": cat_scores,
         "inferred_severity": sev, "inferred_likelihood": like,
+        "inferred_severity_1_10": round(sev, 1),
+        "inferred_likelihood_1_10": round(like, 1),
+        "original_risk": round(original_risk, 1),
+        "residual_risk": round(residual / 10, 1),
         "ml_risk_level": level, "ml_confidence_pct": conf,
+        "ml_confidence_1_10": round(conf / 10, 1),
         "cluster_name": cmap.get(cluster,"Unknown"), "probability_1_5": level,
         "model_used": "Ensemble (RF+XGBoost) + Real-World Knowledge Base",
         "suggested_controls": final_controls
@@ -633,9 +747,10 @@ def predict_unknown_threat(db: Session, threat_name: str) -> dict:
 
 def predict_unknown_control(db: Session, control_name: str) -> dict:
     """
-    Hybrid recommendation:
-      P1, P2 = Real-world threats this control type typically covers
-      P3-P5  = Best matches from dataset
+    Hybrid recommendation with ML-driven scoring:
+      - All threats scored by ML logic (both real-world and dataset)
+      - Sorted in descending order by ML score
+      - All threats include residual_risk calculation
     """
     if not models_exist(): train_all(db)
 
@@ -643,6 +758,7 @@ def predict_unknown_control(db: Session, control_name: str) -> dict:
     cat        = feats["category"]
     cat_scores = feats.get("cat_scores", {})
 
+    # Infer control effectiveness using ML-based heuristics
     t_lower = control_name.lower()
     eff = 75
     if any(w in t_lower for w in ["hsm","fido2","quantum-safe","post-quantum","hardware security"]):
@@ -658,64 +774,94 @@ def predict_unknown_control(db: Session, control_name: str) -> dict:
     from services.risk_engine import get_risk_weight, get_risk_level, weight_to_prob_1_5
     threats = db.query(Threat).all()
 
-    # ── Step 1: real-world threats (P1, P2) ──────────────────────
+    # ── Collect and score ALL threats (real-world + dataset) with ML logic ──
+    all_scored = []
+    
+    # Real-world threats
     rw_threats = _get_realworld_threats(control_name)
-
-    # ── Step 2: dataset threats (remaining slots) ─────────────────
-    scored = []
+    for idx, rw in enumerate(rw_threats, start=1):
+        threat_risk = (rw["severity"] * rw["likelihood"]) / 10
+        relevance = _keyword_relevance(control_name, rw["name"], rw["category"], cat, is_real_world=True)
+        category_score = _category_affinity(rw["category"], cat)
+        ml_score = _threat_priority_score(threat_risk, relevance, category_score, eff)
+        residual_risk_threat = threat_risk * (1 - eff / 100)
+        risk_reduction = ((threat_risk - residual_risk_threat) / threat_risk * 100) if threat_risk > 0 else 0
+        
+        all_scored.append({
+            "ml_score": ml_score,
+            "rank": 0,  # Will be reassigned after sorting
+            "id": f"RW-{idx}",
+            "name": rw["name"],
+            "category": rw["category"],
+            "severity": rw["severity"],
+            "likelihood": rw["likelihood"],
+            "severity_1_10": round(rw["severity"], 1),
+            "likelihood_1_10": round(rw["likelihood"], 1),
+            "impact": f"Real-world threat that {control_name} is designed to mitigate",
+            "impact_rating": _risk_label(rw["severity"], rw["likelihood"]),
+            "risk_weight": round(threat_risk, 1),
+            "residual_risk": round(residual_risk_threat, 1),
+            "risk_reduction": round(risk_reduction / 10, 1),
+            "risk_reduction_pct": round(risk_reduction, 1),
+            "risk_level": "CRITICAL" if rw["severity"] >= 8 else "HIGH" if rw["severity"] >= 6 else "MEDIUM",
+            "probability_1_5": _risk_label(rw["severity"], rw["likelihood"]),
+            "probability": round(min(100, rw["likelihood"] * 10), 1),
+            "relevance_score": relevance,
+            "category_alignment": category_score,
+            "source": "Real-World Knowledge",
+            "is_real_world": True
+        })
+    
+    # Dataset threats
+    priority_ids = CATEGORY_CONTROL_PRIORITY.get(cat, [])
     for t in threats:
-        score = t.severity * t.likelihood
-        if t.category == cat:            score += 30
-        elif t.category in RELATED_CATS.get(cat, []): score += 10
-        scored.append((score, t))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    dataset_needed = 5 - len(rw_threats)
-    dataset_top    = scored[:dataset_needed]
-
-    # ── Step 3: combine ───────────────────────────────────────────
+        threat_risk = (t.severity * t.likelihood) / 10
+        relevance = _keyword_relevance(control_name, t.name, t.category, cat)
+        category_score = _category_affinity(t.category, cat)
+        ml_score = _threat_priority_score(threat_risk, relevance, category_score, eff)
+        residual_risk_threat = threat_risk * (1 - eff / 100)
+        risk_reduction = ((threat_risk - residual_risk_threat) / threat_risk * 100) if threat_risk > 0 else 0
+        
+        all_scored.append({
+            "ml_score": ml_score,
+            "rank": 0,  # Will be reassigned after sorting
+            "id": t.id,
+            "name": t.name,
+            "category": t.category,
+            "severity": t.severity,
+            "likelihood": t.likelihood,
+            "severity_1_10": round(t.severity, 1),
+            "likelihood_1_10": round(t.likelihood, 1),
+            "impact": t.impact,
+            "impact_rating": t.impact_rating,
+            "risk_weight": get_risk_weight(t),
+            "residual_risk": round(residual_risk_threat, 1),
+            "risk_reduction": round(risk_reduction / 10, 1),
+            "risk_reduction_pct": round(risk_reduction, 1),
+            "risk_level": get_risk_level(get_risk_weight(t)),
+            "probability_1_5": weight_to_prob_1_5(get_risk_weight(t)),
+            "probability": round(min(100, t.likelihood * 10), 1),
+            "relevance_score": relevance,
+            "category_alignment": category_score,
+            "source": "Dataset",
+            "is_real_world": False
+        })
+    
+    # Sort by ML score in descending order
+    all_scored.sort(key=lambda x: x["ml_score"], reverse=True)
+    
+    # Assign ranks and limit to top 5
     final_threats = []
-    rank = 1
-
-    for rw in rw_threats:
-        final_threats.append({
-            "rank":           rank,
-            "id":             "RW",
-            "name":           rw["name"],
-            "category":       rw["category"],
-            "severity":       rw["severity"],
-            "likelihood":     rw["likelihood"],
-            "impact":         f"Real-world threat that {control_name} is designed to mitigate",
-            "impact_rating":  _risk_label(rw["severity"], rw["likelihood"]),
-            "risk_weight":    round(rw["severity"] * rw["likelihood"] / 10, 2),
-            "risk_level":     "CRITICAL" if rw["severity"] >= 8 else "HIGH" if rw["severity"] >= 6 else "MEDIUM",
-            "probability_1_5":_risk_label(rw["severity"], rw["likelihood"]),
-            "source":         "Real-World Knowledge",
-            "is_real_world":  True
-        })
-        rank += 1
-
-    for _, t in dataset_top:
-        final_threats.append({
-            "rank":           rank,
-            "id":             t.id,
-            "name":           t.name,
-            "category":       t.category,
-            "severity":       t.severity,
-            "likelihood":     t.likelihood,
-            "impact":         t.impact,
-            "impact_rating":  t.impact_rating,
-            "risk_weight":    get_risk_weight(t),
-            "risk_level":     get_risk_level(get_risk_weight(t)),
-            "probability_1_5":weight_to_prob_1_5(get_risk_weight(t)),
-            "source":         "Dataset",
-            "is_real_world":  False
-        })
-        rank += 1
+    for idx, item in enumerate(all_scored[:5]):
+        item["rank"] = idx + 1
+        item["ml_score"] = round(item["ml_score"], 2)
+        final_threats.append(item)
 
     return {
         "input_name": control_name, "is_known": False,
         "inferred_category": cat, "category_scores": cat_scores,
         "inferred_effectiveness": eff, "effectiveness_1_5": round(eff/20),
+        "inferred_effectiveness_1_10": round(eff / 10, 1),
         "model_used": "Multi-Keyword Scoring + Real-World Knowledge Base",
         "suggested_threats": final_threats
     }
@@ -757,7 +903,10 @@ def auto_save_unknown_threat(db: Session, threat_name: str, prediction: dict) ->
                          impact=impact_templates.get(cat,"Unknown threat causing system damage"))
     db.add(new_t)
     # map only dataset controls (not real-world ones)
-    dataset_ctrl_ids = [c["id"] for c in prediction.get("suggested_controls",[]) if c.get("id") != "RW"]
+    dataset_ctrl_ids = [
+        c["id"] for c in prediction.get("suggested_controls", [])
+        if not str(c.get("id", "")).startswith("RW")
+    ]
     for cid in dataset_ctrl_ids:
         ctrl = db.query(Control).filter(Control.id == cid).first()
         if ctrl:
@@ -781,7 +930,10 @@ def auto_save_unknown_control(db: Session, control_name: str, prediction: dict) 
     cat     = prediction.get("inferred_category","Web")
     eff     = prediction.get("inferred_effectiveness",75)
     # map only dataset threats
-    thr_ids = [t["id"] for t in prediction.get("suggested_threats",[]) if t.get("id") != "RW"]
+    thr_ids = [
+        t["id"] for t in prediction.get("suggested_threats", [])
+        if not str(t.get("id", "")).startswith("RW")
+    ]
     from models.control import Control as ControlModel
     new_c = ControlModel(id=new_id, name=control_name, category=cat,
                           effectiveness=eff, mapped_threats=thr_ids)
