@@ -2,16 +2,16 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 from dotenv import load_dotenv
 import os
-
+ 
 load_dotenv()
-
+ 
 # MySQL connection URL
 # Format: mysql+pymysql://username:password@host:port/database
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "mysql+pymysql://root:Root@1234@localhost:3306/cyberguard"
+    "mysql+pymysql://root:Aliyabh2004@localhost:3306/security_model"
 )
-
+ 
 engine = create_engine(
     DATABASE_URL,
     echo=False,
@@ -21,22 +21,22 @@ engine = create_engine(
         "connect_timeout": 10    # timeout after 10 seconds
     }
 )
-
+ 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-
+ 
+ 
 class Base(DeclarativeBase):
     pass
-
-
+ 
+ 
 def get_db():
     db = SessionLocal()
     try:
         yield db
     finally:
         db.close()
-
-
+ 
+ 
 def test_connection():
     """Test if database connection works. Call on startup."""
     try:
